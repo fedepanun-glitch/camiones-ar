@@ -382,6 +382,8 @@
       const res = await geocode(text);
       const box = $('results'); box.textContent = '';
       if (!res.length) { setMode('home'); showErr('No encontré ese lugar. Probá con calle, número y ciudad.'); return; }
+      // Link de Google Maps ubicado exacto: directo al recorrido, sin elegir
+      if (/https?:\/\//i.test(text) && res.length === 1 && res[0].exacto) { goTo(res[0]); return; }
       for (const p of res) {
         const [first, ...rest] = p.label.split(', ');
         const b = document.createElement('button'); b.type = 'button'; b.className = 'item';
