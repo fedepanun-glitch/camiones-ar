@@ -349,7 +349,8 @@ async function buscar(params: Record<string, unknown> | undefined) {
   let resto: unknown[] = [];
   if (!primeros.length && busca.length >= 3) {
     const [g, p] = await Promise.all([georef(busca, foco).catch(() => [] as Lugar[]), pelias(busca, params)]);
-    if (delLink) g.forEach(x => { x.label += ' (del link)'; });
+    // Link de Google Maps con la dirección exacta encontrada: solo esa, sin otras opciones que confundan
+    if (delLink && g.length) return { type: 'FeatureCollection', features: [feature({ ...g[0], label: g[0].label + ' (del link)' })] };
     primeros.push(...g);
     // deno-lint-ignore no-explicit-any
     resto = p.filter((f: any) => {
