@@ -118,6 +118,9 @@
     map.addLayer({ id: 'avoid', type: 'circle', source: 'avoid', paint: { 'circle-radius': 9, 'circle-color': cssVar('--warn'), 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
     map.addSource('connector', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'connector', type: 'line', source: 'connector', layout: { 'line-cap': 'round' }, paint: { 'line-color': cssVar('--route'), 'line-width': 5, 'line-dasharray': [0.5, 2] } });
+    map.addSource('comparacion', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'comparacion', type: 'line', source: 'comparacion', layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#7b8490', 'line-width': 5, 'line-opacity': 0.85, 'line-dasharray': [1.2, 1.4] } });
     map.addSource('route', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': 12 } });
     map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': cssVar('--route'), 'line-width': 7 } });
@@ -125,22 +128,40 @@
     map.addLayer({ id: 'reportes', type: 'symbol', source: 'reportes', minzoom: 9, layout: {
       'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.28, 13, 0.45, 17, 0.6] } });
-    map.addSource('radares', { type: 'geojson', data: EMPTY });
-    map.addLayer({ id: 'radares', type: 'symbol', source: 'radares', minzoom: 9, layout: {
+    // Fotomultas: agrupadas en círculos con la cantidad hasta que se acerca el mapa (así no se tapan entre sí)
+    map.addSource('radares', { type: 'geojson', data: EMPTY, cluster: true, clusterMaxZoom: 13, clusterRadius: 55 });
+    map.addLayer({ id: 'radares-grupo', type: 'symbol', source: 'radares', minzoom: 9, filter: ['has', 'point_count'], layout: {
+      'icon-image': ['concat', 'cl|', ['case', ['<', ['get', 'point_count'], 10], ['to-string', ['get', 'point_count']],
+        ['concat', ['to-string', ['*', ['floor', ['/', ['get', 'point_count'], 10]], 10]], '+']]],
+      'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.5, 13, 0.6] } });
+    map.addLayer({ id: 'radares', type: 'symbol', source: 'radares', minzoom: 9, filter: ['!', ['has', 'point_count']], layout: {
       'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.3, 13, 0.5, 17, 0.7] } });
+    map.addSource('evitados', { type: 'geojson', data: EMPTY });
+    map.addLayer({ id: 'evitados', type: 'symbol', source: 'evitados', layout: { 'icon-image': 'ev|', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.42, 14, 0.6] } });
     map.addSource('restr', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'restr', type: 'symbol', source: 'restr', layout: {
       'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.32, 13, 0.5, 17, 0.75] } });
     tuneStyle();
     if (route) map.getSource('route').setData({ type: 'Feature', geometry: route.geo, properties: {} });
-    drawAvoids(); drawLugares(); drawRadares(); if (NUBE) drawReportes(); refreshRestr();
+    drawAvoids(); drawLugares(); drawRadares(); if (NUBE) drawReportes(); refreshRestr(); drawEvitado(mode === 'preview' ? route : null);
     if (handlersOn) return; handlersOn = true;
     map.on('click', 'lugares', e => { if (mode !== 'home' && mode !== 'results') return; e.preventDefault(); const l = lugares.find(x => x.id === e.features[0].properties.id); if (l) lugarPopup(l); });
     map.on('click', 'restr', e => { e.preventDefault(); const r = rows[e.features[0].properties.i]; restrPopup(r); });
     map.on('click', 'route', e => { if (mode !== 'preview') return; e.preventDefault(); avoidPopup(e.lngLat); });
-    for (const l of ['restr', 'route', 'lugares']) {
+    // Tocar un grupo de fotomultas: acercar el mapa hasta que se separen
+    map.on('click', 'radares-grupo', async e => {
+      e.preventDefault();
+      const f = e.features[0];
+      let z = map.getZoom() + 2;
+      try { z = await map.getSource('radares').getClusterExpansionZoom(f.properties.cluster_id); } catch (err) { /* se acerca 2 niveles */ }
+      map.easeTo({ center: f.geometry.coordinates, zoom: Math.min(z + 0.5, 16), duration: 500 });
+    });
+    map.on('click', 'evitados', e => { e.preventDefault(); const it = route && route.evitado && route.evitado.items[e.features[0].properties.i]; if (it) evitadoPopup(it); });
+    for (const l of ['restr', 'route', 'lugares', 'radares-grupo', 'evitados']) {
       map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
     }
@@ -188,6 +209,7 @@
     $('b-sos').hidden = !NUBE;
     if (!nav) { $('alert').hidden = true; $('b-center').hidden = true; setConnector(null); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.easeTo({ pitch: 0, bearing: 0, duration: 400 }); }
     if (m === 'home') { renderFavs(); restoreTrip(); }
+    if (m !== 'preview') drawEvitado(null);
   }
   document.querySelectorAll('[data-back]').forEach(b => b.addEventListener('click', () => { clearRoute(); setMode('home'); }));
   function showErr(msg) { $('err').textContent = msg || ''; $('err').hidden = !msg; }
@@ -500,7 +522,8 @@
     }
     const f = d.features[0];
     return { coords: f.geometry.coordinates.map(([lo, la]) => [la, lo]), steps: f.properties.segments.flatMap(s => s.steps),
-      dist: f.properties.summary.distance || 0, dur: f.properties.summary.duration || 0, eleccion: f.properties.eleccion || null, zonas: f.properties.zonas || null, precaucion: f.properties.precaucion || [], puntos: f.properties.puntos || [], ansv: f.properties.ansv || [], clima: f.properties.clima || [] };
+      dist: f.properties.summary.distance || 0, dur: f.properties.summary.duration || 0, eleccion: f.properties.eleccion || null, zonas: f.properties.zonas || null, precaucion: f.properties.precaucion || [], puntos: f.properties.puntos || [], ansv: f.properties.ansv || [], clima: f.properties.clima || [],
+      comparacion: f.properties.comparacion ? f.properties.comparacion.coordinates.map(([lo, la]) => [la, lo]) : null };
   }
   const cumOf = coords => { const c = [0]; for (let i = 1; i < coords.length; i++) c.push(c[i - 1] + dist(coords[i - 1], coords[i])); return c; };
 
@@ -555,7 +578,7 @@
     if (cur < base.coords.length - 1) pieces.push(slice(base, cur, base.coords.length - 1));
     const j = join(pieces);
     j.precaucion = base.precaucion || []; j.zonas = j.zonas || base.zonas || null;   // avisos del viaje completo
-    j.puntos = base.puntos || []; j.ansv = base.ansv || []; j.clima = base.clima || [];
+    j.puntos = base.puntos || []; j.ansv = base.ansv || []; j.clima = base.clima || []; j.comparacion = base.comparacion || null;
     return j;
   }
 
@@ -566,9 +589,10 @@
     catch (e) { if (e.message !== 'too-long') throw e; r = await stitched(from, to, pts); }
     const cum = cumOf(r.coords);
     const steps = r.steps.map(s => ({ ...s, text: say(s) }));
-    const rt = { from, to, coords: r.coords, cum, steps, total: cum[cum.length - 1], time: r.dur, eleccion: r.eleccion || null, zonas: r.zonas || null, precaucion: r.precaucion || [], puntos: r.puntos || [], ansv: r.ansv || [], clima: r.clima || [],
+    const rt = { from, to, coords: r.coords, cum, steps, total: cum[cum.length - 1], time: r.dur, eleccion: r.eleccion || null, zonas: r.zonas || null, precaucion: r.precaucion || [], puntos: r.puntos || [], ansv: r.ansv || [], clima: r.clima || [], comparacion: r.comparacion || null,
       geo: { type: 'LineString', coordinates: r.coords.map(([la, lo]) => [lo, la]) } };
     rt.near = nearRoute(rt, 25);
+    rt.evitado = porQue(rt);
     return rt;
   }
 
@@ -589,6 +613,93 @@
     }
     return out.sort((x, y) => x.at - y.at);
   }
+
+  // ---------- Por qué esta ruta: lo que el camión esquivó comparado con el camino de un auto ----------
+  // Índice de los tramos de un camino en una grilla (~500 m) para medir distancias rápido
+  function indiceCamino(coords) {
+    const C = 0.005, g = new Map();
+    for (let i = 1; i < coords.length; i++) {
+      const [a, b] = [coords[i - 1], coords[i]];
+      for (let x = Math.floor(Math.min(a[1], b[1]) / C); x <= Math.floor(Math.max(a[1], b[1]) / C); x++)
+        for (let y = Math.floor(Math.min(a[0], b[0]) / C); y <= Math.floor(Math.max(a[0], b[0]) / C); y++) {
+          const k = x + ':' + y; (g.get(k) || g.set(k, []).get(k)).push(i);
+        }
+    }
+    return p => {
+      const gx = Math.floor(p[1] / C), gy = Math.floor(p[0] / C); let best = Infinity;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of g.get((gx + dx) + ':' + (gy + dy)) || []) {
+        const d = distToSeg(p, coords[i - 1], coords[i]).d; if (d < best) best = d;
+      }
+      return best;
+    };
+  }
+  const TIPO_EVITADO = { W: 'puente con límite de peso', E: 'límite de peso por eje', A: 'altura máxima', L: 'largo máximo', P: 'paso prohibido para camiones', D: 'solo camiones con destino', H: 'prohibido carga peligrosa' };
+  function porQue(rt) {
+    const car = rt.comparacion; if (!car || car.length < 2) return null;
+    const aCamion = indiceCamino(rt.coords), aAuto = indiceCamino(car);
+    // ¿El auto iría por otro lado? (más del 5% del camino a más de 80 m del camino del camión)
+    let fuera = 0, total = 0;
+    for (let i = 0; i < car.length; i += Math.max(1, Math.floor(car.length / 400))) { total++; if (aCamion(car[i]) > 80) fuera++; }
+    const difiere = total > 0 && fuera / total > 0.05;
+    const items = [];
+    if (difiere) {
+      let a = 90, b = -90, c = 180, e = -180;
+      for (const [la, lo] of car) { a = Math.min(a, la); b = Math.max(b, la); c = Math.min(c, lo); e = Math.max(e, lo); }
+      const dentro = (la, lo) => la > a - .002 && la < b + .002 && lo > c - .002 && lo < e + .002;
+      const sumar = (la, lo, titulo, detalle, r) => {
+        if (!dentro(la, lo) || aAuto([la, lo]) > 30 || aCamion([la, lo]) < 60) return;
+        if (items.some(x => dist([x.lat, x.lon], [la, lo]) < 40)) return;
+        items.push({ lat: la, lon: lo, titulo, detalle, r });
+      };
+      for (const r of rows) { r.v = verdict(r); if (r.v === 'no') sumar(r.lat, r.lon, TIPO_EVITADO[r.t] || describe(r), `${describe(r)} · ${r.street}`, r); }
+      const T = truck();
+      if (NUBE) for (const r of reportes) {
+        if (r.tipo === 'corte') sumar(r.lat, r.lon, 'corte', 'Corte marcado por un chofer');
+        else if (r.tipo === 'altura' && (!r.dato || (T && T.h >= r.dato - 0.1))) sumar(r.lat, r.lon, 'puente bajo', 'Puente bajo marcado por un chofer' + (r.dato ? ` (${fmt(r.dato)} m)` : ''));
+      }
+      for (const x of avoids) sumar(x.lat, x.lon, 'calle bloqueada', 'Calle marcada como "No puedo pasar": ' + (x.label || ''));
+    }
+    const zonas = (rt.zonas && rt.zonas.evitadas) || [];
+    return { car, difiere, items, zonas };
+  }
+  function evitadoPopup(it) {
+    new maplibregl.Popup({ maxWidth: '280px' }).setLngLat([it.lon, it.lat])
+      .setHTML(`<div class="pop"><div><h3>⛔ Prohibido el paso para tu camión</h3><p>${esc(it.detalle)}</p><p class="m">Un auto pasaría por acá; tu ruta lo esquiva.</p></div></div>`).addTo(map);
+  }
+  function drawEvitado(rt) {
+    const ev = rt && rt.evitado;
+    const c = map.getSource && map.getSource('comparacion'), p = map.getSource && map.getSource('evitados');
+    if (c) c.setData(ev && ev.difiere ? { type: 'Feature', geometry: { type: 'LineString', coordinates: ev.car.map(([la, lo]) => [lo, la]) }, properties: {} } : EMPTY);
+    if (p) p.setData({ type: 'FeatureCollection', features: ev ? ev.items.map((x, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { i } })) : [] });
+  }
+  // Recuadro verde en la vista previa
+  function renderEvitado(rt) {
+    const ev = rt && rt.evitado, box = $('p-evitado');
+    const n = ev ? ev.items.length + ev.zonas.length : 0;
+    box.hidden = !ev || (!n && !ev.difiere);
+    $('ev-list').hidden = true; $('ev-list').textContent = '';
+    if (box.hidden) return;
+    const grupos = {};
+    for (const x of ev.items) grupos[x.titulo] = (grupos[x.titulo] || 0) + 1;
+    const partes = Object.entries(grupos).map(([t, k]) => `${k} ${t}`).concat(ev.zonas.map(z => `zona prohibida: ${z}`));
+    $('p-ev-t').textContent = n ? `${n} ${n === 1 ? 'restricción evitada' : 'restricciones evitadas'} automáticamente` : 'Ruta apta para tu camión';
+    $('p-ev-m').textContent = n ? partes.join(' · ') : 'Un auto iría por otro camino: este respeta las medidas, el peso y las calles que no admiten camiones.';
+    for (const x of ev.items) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'item';
+      b.innerHTML = `<span class="ico">⛔</span><span><span class="t">${esc(x.titulo[0].toUpperCase() + x.titulo.slice(1))}</span><br><span class="m">${esc(x.detalle)}</span></span><span></span>`;
+      b.addEventListener('click', () => { focusPoint(x.lon, x.lat); evitadoPopup(x); });
+      $('ev-list').appendChild(b);
+    }
+  }
+  $('b-porque').addEventListener('click', () => {
+    const ev = route && route.evitado; if (!ev) return;
+    $('ev-list').hidden = !$('ev-list').hidden || !ev.items.length;
+    // Se ve el camino del camión (azul) y el del auto (gris) juntos
+    const pts = route.coords.concat(ev.difiere ? ev.car : []), lons = pts.map(c => c[1]), lats = pts.map(c => c[0]);
+    const desktop = matchMedia('(min-width: 820px)').matches;
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+      { padding: desktop ? { top: 80, bottom: 40, left: 460, right: 40 } : { top: 80, bottom: Math.round(Math.min($('sheet').offsetHeight + 20, innerHeight * 0.7)), left: 30, right: 30 }, duration: 600 });
+  });
 
   function drawRoute(rt) {
     ready.then(() => { const src = map.getSource('route'); if (src) src.setData(rt ? { type: 'Feature', geometry: rt.geo, properties: {} } : EMPTY); });
@@ -658,11 +769,13 @@
       b.addEventListener('click', () => { focusPoint(x.r.lon, x.r.lat); restrPopup(x.r); });
       box.appendChild(b);
     }
+    renderEvitado(route);
     setMode('preview');
+    drawEvitado(route);
     const lons = route.coords.map(c => c[1]), lats = route.coords.map(c => c[0]);
     const desktop = matchMedia('(min-width: 820px)').matches;
     map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
-      { padding: desktop ? { top: 80, bottom: 40, left: 460, right: 40 } : { top: 80, bottom: Math.round(innerHeight * 0.55), left: 30, right: 30 }, duration: 600 });
+      { padding: desktop ? { top: 80, bottom: 40, left: 460, right: 40 } : { top: 80, bottom: Math.round(Math.min($('sheet').offsetHeight + 20, innerHeight * 0.7)), left: 30, right: 30 }, duration: 600 });
   }
   $('b-checks').addEventListener('click', () => { $('checks').hidden = !$('checks').hidden; });
   $('b-fav').addEventListener('click', () => {
@@ -1515,7 +1628,29 @@
     if (e.id.startsWith('sg|')) map.addImage(e.id, makeSign(e.id), { pixelRatio: 2 });
     else if (e.id.startsWith('cm|')) map.addImage(e.id, makeCam(e.id), { pixelRatio: 2 });
     else if (e.id.startsWith('rp|')) map.addImage(e.id, makeRep(e.id), { pixelRatio: 2 });
+    else if (e.id.startsWith('cl|')) map.addImage(e.id, makeGrupo(e.id), { pixelRatio: 2 });
+    else if (e.id === 'ev|') map.addImage(e.id, makeProhibido(), { pixelRatio: 2 });
   });
+  // Lo que se esquivó: círculo rojo de "prohibido el paso"
+  function makeProhibido() {
+    const S = 96, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#d62828'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 8, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(20, S / 2 - 8, S - 40, 16, 5); g.fill();
+    return g.getImageData(0, 0, S, S);
+  }
+  // Grupo de fotomultas: círculo azul con la cantidad ("7", "20+")
+  function makeGrupo(id) {
+    const lab = id.split('|')[1], S = 112, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 2, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#1d3f9a'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 9, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `800 ${lab.length > 3 ? 34 : 42}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+    g.fillText(lab, S / 2, S / 2 + 2);
+    return g.getImageData(0, 0, S, S);
+  }
   // Fotomulta: cartel azul con camarita y la velocidad máxima
   function makeCam(id) {
     const lab = id.split('|')[1], S = 96, c = document.createElement('canvas'); c.width = c.height = S;

@@ -90,6 +90,12 @@ body[data-mode="nav"] .sheet { display: none; }
 .nums div { background: var(--bg); border-radius: 14px; padding: 10px 14px; display: flex; flex-direction: column; }
 .nums b { font: 700 2.3rem/1 var(--font-display); font-variant-numeric: tabular-nums; }
 .nums span { color: var(--muted); font-weight: 500; font-size: .9rem; }
+.evitado { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; align-items: start; border-radius: 14px; padding: 10px 14px;
+  background: color-mix(in srgb, var(--go) 16%, var(--card)); border: 2px solid color-mix(in srgb, var(--go) 40%, transparent); }
+.evitado .ico { font-size: 1.4rem; line-height: 1.2; }
+.evitado b { font-size: 1.02rem; }
+.evitado .m { color: var(--muted); font-size: .9rem; font-weight: 500; }
+.porque { grid-column: 2; justify-self: start; border: 0; background: none; color: var(--route); font: 700 .95rem var(--font-body); padding: 6px 0 2px; }
 .checks { border: 0; border-radius: 14px; padding: 12px 14px; text-align: left; background: color-mix(in srgb, var(--warn) 22%, var(--card)); font-weight: 700; }
 
 /* Señal reglamentaria (círculo rojo) */
