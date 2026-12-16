@@ -451,6 +451,18 @@ Deno.serve(async req => {
                 return { ...a, llega: new Date(te).toISOString(), rige: (!a.desde || Date.parse(a.desde) <= ts) && (!a.hasta || Date.parse(a.hasta) >= te) };
               }).filter((a: { rige: boolean }) => a.rige);
             } catch { elegida.properties.clima = []; }
+            // Camino que haría un auto (sin medidas ni prohibiciones): la app lo muestra en gris para que se vea qué se esquivó
+            try {
+              const ra = await fetch(BASE + '/openrouteservice/v2/directions/driving-car/geojson', {
+                method: 'POST', signal: AbortSignal.timeout(12000),
+                headers: { 'Content-Type': 'application/json', Accept: 'application/geo+json, application/json', Authorization: KEY },
+                body: JSON.stringify({ coordinates: body.coordinates, instructions: false, radiuses: body.radiuses }),
+              });
+              if (ra.ok) {
+                const fa = (await ra.json()).features?.[0];
+                if (fa) elegida.properties.comparacion = { coordinates: fa.geometry.coordinates, distance: fa.properties?.summary?.distance || 0, duration: fa.properties?.summary?.duration || 0 };
+              } else await ra.body?.cancel();
+            } catch { /* sin comparación */ }
             d.features = [elegida, ...d.features.filter((_: unknown, i: number) => i !== mejor)];
           }
           return new Response(JSON.stringify(d), { status: 200, headers: { ...CORS, 'Content-Type': 'application/json' } });
