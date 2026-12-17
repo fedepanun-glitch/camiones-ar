@@ -1122,6 +1122,7 @@
     }
     renderTrucks(); renderAvoids();
     $('s-speed').value = speedLimit; $('s-key').value = store.get('key', '') ? '••••••••' : ''; $('s-restr').checked = store.get('showAll', false); $('s-serv').checked = store.get('showServ', true);
+    renderOffline();
     $('settings').showModal();
   });
   if (NUBE) {
@@ -1272,6 +1273,8 @@
   function drawServicios() {
     const src = map.getSource && map.getSource('servicios'); if (!src) return;
     const ver = store.get('showServ', true);
+    // Con los servicios cargados, los puntitos verdes de estaciones del mapa base sobran (estarían repetidos)
+    for (const l of ['fuel', 'fuel-label']) if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', servicios.length ? 'none' : 'visible');
     src.setData({ type: 'FeatureCollection', features: ver ? servicios.filter(s => s.camiones !== false || s.tipo !== 'combustible' || s.adblue).map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
       properties: { id: s.id, tipo: s.tipo, cam: !!s.camiones, icon: servicioIcon(s), orden: s.camiones || s.adblue ? 0 : s.tipo === 'combustible' ? 2 : 1 } })) : [] });
   }
@@ -1961,6 +1964,140 @@
     if (fail > tiles.length * 0.2) offlineMsg('No se pudo guardar todo el mapa del viaje. Si hay señal, se va completando.');
     else { offlineMsg('✓ Mapa del viaje guardado: podés seguir aunque no haya señal.', true); setTimeout(() => { const p = $('offline-pill'); if (p) p.hidden = true; }, 8000); }
   }
+  // ---------- Mapas sin señal por región ----------
+  // Provincias: [código, nombre, [oeste, sur, este, norte]] (rectángulo que las contiene, con un margen)
+  const PROVINCIAS = [
+    ['BA', 'Buenos Aires', [-63.40, -41.05, -56.60, -33.25]],
+    ['CT', 'Catamarca', [-69.10, -30.10, -64.85, -25.10]],
+    ['CC', 'Chaco', [-63.50, -28.00, -58.30, -24.05]],
+    ['CH', 'Chubut', [-72.20, -46.05, -63.55, -41.95]],
+    ['CABA', 'Ciudad de Buenos Aires', [-58.54, -34.71, -58.33, -34.52]],
+    ['CN', 'Corrientes', [-59.65, -30.80, -55.65, -27.20]],
+    ['CB', 'Córdoba', [-65.80, -35.05, -61.75, -29.45]],
+    ['ER', 'Entre Ríos', [-60.85, -34.10, -57.75, -29.95]],
+    ['FO', 'Formosa', [-62.40, -26.95, -57.55, -22.20]],
+    ['JY', 'Jujuy', [-67.25, -24.65, -64.15, -21.75]],
+    ['LP', 'La Pampa', [-68.35, -39.35, -63.35, -34.95]],
+    ['LR', 'La Rioja', [-69.70, -32.80, -65.40, -27.70]],
+    ['MZ', 'Mendoza', [-70.65, -37.65, -66.45, -32.00]],
+    ['MN', 'Misiones', [-56.10, -28.20, -53.60, -25.45]],
+    ['NQ', 'Neuquén', [-71.98, -41.15, -67.85, -36.10]],
+    ['RN', 'Río Negro', [-71.95, -42.05, -62.75, -37.50]],
+    ['SA', 'Salta', [-68.60, -26.45, -62.30, -21.95]],
+    ['SJ', 'San Juan', [-70.60, -32.65, -66.70, -28.35]],
+    ['SL', 'San Luis', [-67.50, -36.00, -64.95, -31.80]],
+    ['SC', 'Santa Cruz', [-73.60, -52.45, -65.70, -45.95]],
+    ['SF', 'Santa Fe', [-63.00, -34.45, -58.75, -27.95]],
+    ['SE', 'Santiago del Estero', [-65.25, -30.50, -61.65, -25.60]],
+    ['TF', 'Tierra del Fuego', [-68.70, -55.10, -63.70, -52.60]],
+    ['TM', 'Tucumán', [-66.25, -28.05, -64.45, -26.05]],
+  ];
+  // Provincia: rutas, pueblos y calles principales (hasta el nivel 11). Lugares de la empresa: todas las calles a 6 km y las principales a 20 km.
+  const KB_TILE = { 5: 60, 6: 60, 7: 50, 8: 40, 9: 30, 10: 25, 11: 20, 12: 30, 13: 35, 14: 45 };   // tamaño promedio aproximado
+  function tilesCaja([w, s0, e, n], z0, z1, out = new Set()) {
+    for (let z = z0; z <= z1; z++) {
+      const [x0, y0] = tileXY(n, w, z), [x1, y1] = tileXY(s0, e, z);
+      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.add(`${z}/${x}/${y}`);
+    }
+    return out;
+  }
+  const cajaAlrededor = (lat, lon, m) => { const dy = m / 111320, dx = m / (111320 * Math.cos(lat * Math.PI / 180)); return [lon - dx, lat - dy, lon + dx, lat + dy]; };
+  function tilesRegion(reg) {
+    if (reg.id === 'lugares') {
+      const out = new Set();
+      for (const l of lugaresVisibles()) { tilesCaja(cajaAlrededor(l.lat, l.lon, 20000), 5, 12, out); tilesCaja(cajaAlrededor(l.lat, l.lon, 6000), 13, 14, out); }
+      return [...out];
+    }
+    const p = PROVINCIAS.find(x => x[0] === reg.id); return p ? [...tilesCaja(p[2], 5, 11)] : [];
+  }
+  const mbDe = tiles => Math.max(1, Math.round(tiles.reduce((a, t) => a + (KB_TILE[t.split('/')[0]] || 30), 0) / 1024));
+  let offRegs = store.get('offRegs', []);   // [{id, nombre, at, n, mb}]
+  let offBajando = null;                    // {id, hechos, total}
+  function tileUrl(t) {
+    const src = vectorSource(), source = src && map.getSource(src), tmpl = source && source.tiles && source.tiles[0];
+    if (!tmpl) return null;
+    const [z, x, y] = t.split('/'); return tmpl.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+  }
+  async function renderOffline() {
+    const box = $('off-list'); box.textContent = '';
+    for (const r of offRegs) {
+      const d = document.createElement('div'); d.className = 'item';
+      d.innerHTML = `<span class="ico">🗺️</span><span><span class="t">${esc(r.nombre)}</span><br><span class="m">${r.incompleto ? 'Incompleto (se cortó la señal) · ' : ''}${r.mb} MB · bajado el ${esc(new Date(r.at).toLocaleDateString('es-AR'))}</span></span><button type="button" class="x" aria-label="Borrar">✕</button>`;
+      d.querySelector('.x').addEventListener('click', () => borrarRegion(r));
+      box.appendChild(d);
+    }
+    if (offBajando) {
+      const d = document.createElement('div'); d.className = 'item';
+      d.innerHTML = `<span class="ico">⏳</span><span><span class="t">${esc(offBajando.nombre)}</span><br><span class="m">Bajando… ${Math.round(offBajando.hechos / offBajando.total * 100)}%</span></span><button type="button" class="x" aria-label="Cancelar">✕</button>`;
+      d.querySelector('.x').addEventListener('click', () => { offBajando.cancelar = true; });
+      box.appendChild(d);
+    }
+    const sel = $('off-prov');
+    if (sel.options.length < 2) for (const [id, nombre] of PROVINCIAS) sel.add(new Option(nombre, id));
+    $('b-off-lugares').hidden = !(NUBE && lugaresVisibles().length) || offRegs.some(r => r.id === 'lugares');
+    $('b-off-prov').disabled = !!offBajando; $('b-off-lugares').disabled = !!offBajando;
+    estimarOffline();
+    try {
+      const e = await navigator.storage.estimate();
+      $('off-uso').textContent = e && e.usage != null ? `Usado en este celular: ${Math.round(e.usage / 1048576)} MB${e.quota ? ` · lugar disponible: ${e.quota >= 1073741824 ? fmt((e.quota / 1073741824).toFixed(1)) + ' GB' : Math.round(e.quota / 1048576) + ' MB'}` : ''}.` : '';
+    } catch (err) { $('off-uso').textContent = ''; }
+  }
+  function estimarOffline() {
+    const id = $('off-prov').value;
+    if (!id) { $('off-est').textContent = $('b-off-lugares').hidden ? '' : `Lugares de la empresa: unos ${mbDe(tilesRegion({ id: 'lugares' }))} MB.`; return; }
+    const t = tilesRegion({ id });
+    $('off-est').textContent = `${PROVINCIAS.find(p => p[0] === id)[1]}: unos ${mbDe(t)} MB. Conviene bajarlo con wifi.`;
+  }
+  $('off-prov').addEventListener('change', estimarOffline);
+  $('b-off-prov').addEventListener('click', () => { const id = $('off-prov').value; if (id) bajarRegion({ id, nombre: PROVINCIAS.find(p => p[0] === id)[1] }); });
+  $('b-off-lugares').addEventListener('click', () => bajarRegion({ id: 'lugares', nombre: 'Alrededor de los lugares de la empresa' }));
+  async function bajarRegion(reg) {
+    if (offBajando) return;
+    if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller || !tileUrl('0/0/0')) { showErr('Para bajar mapas abrí la app con señal (y si podés, instalada en el celular).'); return; }
+    const tiles = tilesRegion(reg);
+    if (!tiles.length) return;
+    const mb = mbDe(tiles);
+    const conn = navigator.connection;
+    if (conn && conn.type === 'cellular' && !confirm(`Son unos ${mb} MB y estás con datos del celular. ¿Bajar igual?`)) return;
+    try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* el navegador decide */ }
+    offBajando = { ...reg, hechos: 0, total: tiles.length };
+    renderOffline();
+    const queue = tiles.slice(); let fail = 0, ult = 0;
+    async function worker() {
+      while (queue.length && !offBajando.cancelar) {
+        const u = tileUrl(queue.shift());
+        try { const r = await fetch(u); if (!r.ok) fail++; else await r.arrayBuffer(); } catch (e) { fail++; }
+        offBajando.hechos++;
+        if (Date.now() - ult > 700 && $('settings').open) { ult = Date.now(); renderOffline(); }
+      }
+    }
+    await Promise.all(Array.from({ length: 6 }, worker));
+    const cancelado = offBajando.cancelar;
+    offBajando = null;
+    if (!cancelado) {
+      offRegs = offRegs.filter(r => r.id !== reg.id).concat({ id: reg.id, nombre: reg.nombre, at: Date.now(), n: tiles.length, mb, incompleto: fail > tiles.length * 0.05 });
+      store.set('offRegs', offRegs);
+      offlineMsg(fail > tiles.length * 0.05 ? `No se pudo bajar todo ${reg.nombre}: probá de nuevo con señal.` : `✓ ${reg.nombre}: mapa guardado para usar sin señal.`, fail <= tiles.length * 0.05);
+      setTimeout(() => { const p = $('offline-pill'); if (p) p.hidden = true; }, 8000);
+    }
+    if ($('settings').open) renderOffline();
+  }
+  async function borrarRegion(reg) {
+    if (!confirm(`¿Borrar el mapa de ${reg.nombre} de este celular?`)) return;
+    offRegs = offRegs.filter(r => r !== reg); store.set('offRegs', offRegs);
+    // Se borran los pedacitos que no usa otra región guardada
+    const quedan = new Set(); for (const r of offRegs) for (const t of tilesRegion(r)) quedan.add(t);
+    try {
+      const c = await caches.open('camionesar-mapa-v1');
+      for (const t of tilesRegion(reg)) {
+        if (quedan.has(t)) continue;
+        const u = tileUrl(t); if (!u) break;
+        const x = new URL(u); await c.delete(x.origin + x.pathname.replace(/^\/planet\/[^/]+\//, '/planet/_/'));
+      }
+    } catch (e) { /* sin acceso a lo guardado */ }
+    renderOffline();
+  }
+
   function saveTrip() {
     if (!route) return;
     store.set('trip', { at: Date.now(), from: route.from, to: route.to, coords: route.coords, steps: route.steps, time: route.time, viaje: viaje && viaje.id });
