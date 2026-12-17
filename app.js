@@ -40,6 +40,7 @@
   let lugares = NUBE ? store.get('lugares', []) : [];   // lugares de la empresa
   let viajes = NUBE ? store.get('viajes', []) : [];     // viajes asignados a este chofer
   let radares = NUBE ? store.get('radares', []) : [];   // fotomultas (id, lat, lon, maxima)
+  let servicios = NUBE ? store.get('servicios', []) : [];   // estaciones de servicio, paradores y estacionamientos de camiones
   const nombreLugar = n => String(n || '').replace(/^Viaje · /, '');   // direcciones de un solo viaje
   let viaje = null;                                     // viaje en curso (si se salió desde "Tus viajes")
 
@@ -138,6 +139,13 @@
     map.addLayer({ id: 'radares', type: 'symbol', source: 'radares', minzoom: 9, filter: ['!', ['has', 'point_count']], layout: {
       'icon-image': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'icon-size': ['interpolate', ['linear'], ['zoom'], 9, 0.3, 13, 0.5, 17, 0.7] } });
+    // Servicios: paradores y estacionamientos de camiones desde lejos; estaciones de servicio al acercarse
+    map.addSource('servicios', { type: 'geojson', data: EMPTY });
+    const servLayout = { 'icon-image': ['get', 'icon'], 'icon-allow-overlap': false, 'icon-padding': 1, 'symbol-sort-key': ['get', 'orden'],
+      'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.34, 12, 0.42, 16, 0.55] };
+    const paraCamion = ['any', ['get', 'cam'], ['!=', ['get', 'tipo'], 'combustible']];
+    map.addLayer({ id: 'servicios-camion', type: 'symbol', source: 'servicios', minzoom: 8, filter: paraCamion, layout: servLayout }, 'radares-grupo');
+    map.addLayer({ id: 'servicios', type: 'symbol', source: 'servicios', minzoom: 11.5, filter: ['!', paraCamion], layout: servLayout }, 'radares-grupo');
     map.addSource('evitados', { type: 'geojson', data: EMPTY });
     map.addLayer({ id: 'evitados', type: 'symbol', source: 'evitados', layout: { 'icon-image': 'ev|', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
       'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.42, 14, 0.6] } });
@@ -147,7 +155,7 @@
       'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.32, 13, 0.5, 17, 0.75] } });
     tuneStyle();
     if (route) map.getSource('route').setData({ type: 'Feature', geometry: route.geo, properties: {} });
-    drawAvoids(); drawLugares(); drawRadares(); if (NUBE) drawReportes(); refreshRestr(); drawEvitado(mode === 'preview' ? route : null);
+    drawAvoids(); drawLugares(); drawRadares(); drawServicios(); if (NUBE) drawReportes(); refreshRestr(); drawEvitado(mode === 'preview' ? route : null);
     if (handlersOn) return; handlersOn = true;
     map.on('click', 'lugares', e => { if (mode !== 'home' && mode !== 'results') return; e.preventDefault(); const l = lugares.find(x => x.id === e.features[0].properties.id); if (l) lugarPopup(l); });
     map.on('click', 'restr', e => { e.preventDefault(); const r = rows[e.features[0].properties.i]; restrPopup(r); });
@@ -160,8 +168,9 @@
       try { z = await map.getSource('radares').getClusterExpansionZoom(f.properties.cluster_id); } catch (err) { /* se acerca 2 niveles */ }
       map.easeTo({ center: f.geometry.coordinates, zoom: Math.min(z + 0.5, 16), duration: 500 });
     });
+    for (const l of ['servicios', 'servicios-camion']) map.on('click', l, e => { e.preventDefault(); const sv = servicios.find(x => x.id === e.features[0].properties.id); if (sv) servicioPopup(sv); });
     map.on('click', 'evitados', e => { e.preventDefault(); const it = route && route.evitado && route.evitado.items[e.features[0].properties.i]; if (it) evitadoPopup(it); });
-    for (const l of ['restr', 'route', 'lugares', 'radares-grupo', 'evitados']) {
+    for (const l of ['restr', 'route', 'lugares', 'radares-grupo', 'evitados', 'servicios', 'servicios-camion']) {
       map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
     }
@@ -200,6 +209,8 @@
 
   // ---------- Pantallas ----------
   let mode = 'home';
+  // Alto de la hoja de abajo (el botón SOS se acomoda arriba de ella)
+  if (window.ResizeObserver) new ResizeObserver(() => document.body.style.setProperty('--hoja', $('sheet').offsetHeight + 'px')).observe($('sheet'));
   function setMode(m) {
     mode = m; document.body.dataset.mode = m;
     for (const v of ['home', 'results', 'preview', 'loading']) $('v-' + v).hidden = v !== m;
@@ -207,6 +218,7 @@
     $('turn').hidden = !nav; $('navbar').hidden = !nav;
     $('b-camara').hidden = !(nav && NUBE);
     $('b-sos').hidden = !NUBE;
+    $('b-serv').hidden = !(nav && NUBE && servicios.length && store.get('showServ', true));
     if (!nav) { $('alert').hidden = true; $('b-center').hidden = true; setConnector(null); map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 }); map.easeTo({ pitch: 0, bearing: 0, duration: 400 }); }
     if (m === 'home') { renderFavs(); restoreTrip(); }
     if (m !== 'preview') drawEvitado(null);
@@ -364,17 +376,21 @@
     }
     const xy = parseCoords(text);
     if (xy) return [{ label: 'Ubicación pegada', ...xy }];
+    const serv = NUBE ? serviciosQueCoinciden(text, c) : [];
+    if (serv.length && PALABRAS_SOLO_SERV.test(norm(text))) return serv;   // "gasoil", "parador cerca"…: solo los servicios
     const [a, b] = await Promise.allSettled([photon(text, c), orsSearch(text, c)]);
-    if (a.status === 'rejected' && b.status === 'rejected' && !(NUBE && lugaresQueCoinciden(text).length)) throw b.reason;
+    if (a.status === 'rejected' && b.status === 'rejected' && !(NUBE && lugaresQueCoinciden(text).length) && !serv.length) throw b.reason;
     const exactos = (b.value || []).filter(r => r.exacto), otros = (b.value || []).filter(r => !r.exacto);
     const out = [];
-    for (const r of [...(NUBE ? lugaresQueCoinciden(text) : []), ...exactos, ...(a.value || []), ...otros]) {
+    for (const r of [...(NUBE ? lugaresQueCoinciden(text) : []), ...exactos, ...serv, ...(a.value || []), ...otros]) {
       if (out.some(o => dist([o.lat, o.lon], [r.lat, r.lon]) < 60)) continue;
       out.push(r);
     }
     const wantsNumber = /\d/.test(text) && !xy;
     return out.slice(0, 8).map(r => ({ ...r, label: wantsNumber && !r.hn && !r.poi ? r.label + ' (sin altura exacta)' : r.label }));
   }
+  // Búsquedas que son solo un tipo de servicio (sin lugar): no hace falta buscar direcciones
+  const PALABRAS_SOLO_SERV = /^((cargar|donde|d[oó]nde|hay|un|una|el|la|de|mas|m[aá]s|cerca|cercan[oa]|proxim[oa]|pr[oó]xim[oa]|para|camion(es)?|cami[oó]n|servicio|apta|gasoil|gas ?oil|diesel|di[eé]sel|combustible|nafta|estaci[oó]n(es)?|adblue|ad ?blue|urea|arla|parador(es)?|descanso|dormir|estacionamiento|estacionar|playa|ypf|shell|axion|puma|gulf|dapsa|refinor)\s*)+$/;
   async function reverse(lat, lon) {
     try {
       const d = (await ors('reverse', { params: { 'point.lat': lat, 'point.lon': lon, size: 1, 'boundary.country': 'AR' } })).data;
@@ -409,7 +425,7 @@
       for (const p of res) {
         const [first, ...rest] = p.label.split(', ');
         const b = document.createElement('button'); b.type = 'button'; b.className = 'item';
-        b.innerHTML = `<span class="ico">${p.own ? '🏠' : '📍'}</span><span><span class="t">${esc(first)}</span><br><span class="m">${esc(rest.join(', '))}</span></span><span></span>`;
+        b.innerHTML = `<span class="ico">${p.own ? '🏠' : p.serv ? (p.serv === 'estacionamiento' ? '🅿️' : SERV[p.serv]) : '📍'}</span><span><span class="t">${esc(first)}</span><br><span class="m">${esc(rest.join(', '))}</span></span><span></span>`;
         b.addEventListener('click', () => goTo(p));
         box.appendChild(b);
       }
@@ -433,6 +449,9 @@
   // Tocar el mapa para elegir destino
   map.on('click', e => {
     if (e.defaultPrevented || (mode !== 'home' && mode !== 'results')) return;
+    // Si tocó un ícono (estación, lugar, cartel…) ya se abre el cartelito de ese ícono
+    const capas = ['servicios', 'servicios-camion', 'lugares', 'restr', 'radares-grupo', 'evitados'].filter(l => map.getLayer(l));
+    if (capas.length && map.queryRenderedFeatures(e.point, { layers: capas }).length) return;
     const div = document.createElement('div');
     div.innerHTML = '<div class="pop-actions"><button type="button" class="big go">Ir acá</button></div>';
     const pop = new maplibregl.Popup({ closeButton: true }).setLngLat(e.lngLat).setDOMContent(div).addTo(map);
@@ -770,6 +789,7 @@
       box.appendChild(b);
     }
     renderEvitado(route);
+    renderServRuta(route);
     setMode('preview');
     drawEvitado(route);
     const lons = route.coords.map(c => c[1]), lats = route.coords.map(c => c[0]);
@@ -1053,7 +1073,7 @@
       $('trucks-note').hidden = false;
     }
     renderTrucks(); renderAvoids();
-    $('s-speed').value = speedLimit; $('s-key').value = store.get('key', '') ? '••••••••' : ''; $('s-restr').checked = store.get('showAll', false);
+    $('s-speed').value = speedLimit; $('s-key').value = store.get('key', '') ? '••••••••' : ''; $('s-restr').checked = store.get('showAll', false); $('s-serv').checked = store.get('showServ', true);
     $('settings').showModal();
   });
   if (NUBE) {
@@ -1062,6 +1082,10 @@
       $('settings').close(); store.set('trip', null); await NUBE.salir();
     });
   }
+  $('s-restr').addEventListener('change', () => { store.set('showAll', $('s-restr').checked); refreshRestr(); });
+  $('s-serv').addEventListener('change', () => { store.set('showServ', $('s-serv').checked); drawServicios(); $('b-serv').hidden = !(mode === 'nav' && servicios.length && $('s-serv').checked); });
+  // Atajos de la pantalla de inicio: gasoil y paradores cerca
+  for (const b of document.querySelectorAll('[data-buscar]')) b.addEventListener('click', () => { $('q').value = b.dataset.buscar; $('f-search').requestSubmit(); });
   $('s-speed').addEventListener('change', () => { const v = parseInt($('s-speed').value, 10); if (v >= 40 && v <= 130) { speedLimit = v; store.set('speedLimit', v); } });
   for (const ev of ['change', 'input']) $('s-key').addEventListener(ev, () => { const v = $('s-key').value.trim(); if (v.length > 20 && !/^•+$/.test(v)) { store.set('key', v); showErr(''); } });
 
@@ -1136,7 +1160,7 @@
       store.set('avoids', avoids); drawAvoids();
     }
     if (!via.error) { viajes = via.data; store.set('viajes', viajes); }
-    loadRadares(); loadReportes(); loadOficiales(); loadFeriados();
+    loadRadares(); loadServicios(); loadReportes(); loadOficiales(); loadFeriados();
     if (mode === 'home') renderFavs();
   }
 
@@ -1179,6 +1203,136 @@
     const src = map.getSource && map.getSource('radares'); if (!src) return;
     src.setData({ type: 'FeatureCollection', features: radares.map(r => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [r.lon, r.lat] }, properties: { icon: 'cm|' + (r.maxima || '?') } })) });
   }
+  // ---------- Servicios para camiones (de OpenStreetMap, se actualiza cada semana) ----------
+  async function loadServicios() {
+    if (!NUBE || !session) return;
+    if (servicios.length && Date.now() - store.get('serviciosAt', 0) < 20 * 3600e3) { drawServicios(); return; }   // una vez por día alcanza
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await NUBE.sb.from('servicios').select('id, tipo, nombre, marca, lat, lon, gasoil, adblue, camiones, dia_y_noche, horario, ducha, comida, osm_id')
+        .eq('activo', true).order('id').range(from, from + 999);
+      if (error) return;
+      out.push(...data);
+      if (data.length < 1000) break;
+    }
+    servicios = out.map(r => Object.fromEntries(Object.entries(r).filter(([, v]) => v != null)));   // sin los vacíos: ocupa menos en el celular
+    try { store.set('servicios', servicios); store.set('serviciosAt', Date.now()); } catch (e) { /* sin lugar: quedan en memoria */ }
+    drawServicios();
+  }
+  const SERV = { combustible: '⛽', parador: '☕', estacionamiento: 'P' };
+  function servicioIcon(s) { return `sv|${s.tipo}|${s.camiones ? 1 : 0}|${s.adblue ? 1 : 0}`; }
+  function drawServicios() {
+    const src = map.getSource && map.getSource('servicios'); if (!src) return;
+    const ver = store.get('showServ', true);
+    src.setData({ type: 'FeatureCollection', features: ver ? servicios.filter(s => s.camiones !== false || s.tipo !== 'combustible' || s.adblue).map(s => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+      properties: { id: s.id, tipo: s.tipo, cam: !!s.camiones, icon: servicioIcon(s), orden: s.camiones || s.adblue ? 0 : s.tipo === 'combustible' ? 2 : 1 } })) : [] });
+  }
+  const servNombre = s => s.nombre || s.marca || (s.tipo === 'combustible' ? 'Estación de servicio' : s.tipo === 'parador' ? 'Parador / área de descanso' : 'Estacionamiento de camiones');
+  function servChips(s) {
+    const c = [];
+    if (s.camiones) c.push(s.tipo === 'estacionamiento' ? 'Para camiones' : 'Apta camiones');
+    if (s.gasoil) c.push('Gasoil');
+    if (s.adblue) c.push('AdBlue');
+    if (s.dia_y_noche) c.push('24 h');
+    if (s.ducha) c.push('Duchas');
+    if (s.comida) c.push('Comida');
+    return c;
+  }
+  function servicioPopup(s, enViaje) {
+    const div = document.createElement('div');
+    const marca = s.marca && s.nombre && !norm(s.nombre).includes(norm(s.marca)) ? s.marca : '';
+    const tipo = s.tipo === 'combustible' ? 'Estación de servicio' : s.tipo === 'parador' ? 'Parador / área de descanso' : 'Estacionamiento de camiones';
+    const chips = servChips(s);
+    div.innerHTML = `<p style="margin:0"><b>${SERV[s.tipo] === 'P' ? '🅿️' : SERV[s.tipo]} ${esc(servNombre(s))}</b></p>
+      <p class="m" style="margin:2px 0 0">${esc([tipo, marca].filter(Boolean).join(' · '))}${me ? ' · a ' + fmtKm(dist([me.lat, me.lon], [s.lat, s.lon])) : ''}</p>
+      ${chips.length ? `<p class="chips">${chips.map(c => `<span>${esc(c)}</span>`).join('')}</p>` : ''}
+      ${s.horario && !s.dia_y_noche ? `<p class="m" style="margin:4px 0 0">Horario: ${esc(s.horario)}</p>` : ''}
+      ${s.tipo === 'combustible' && s.camiones == null ? '<p class="m" style="margin:4px 0 0">Sin datos de acceso para camiones: mirá la entrada antes de meterte.</p>' : ''}
+      ${enViaje || mode === 'nav' ? '<p class="m" style="margin:4px 0 0"><b>Está sobre tu ruta.</b></p>' : '<div class="pop-actions"><button type="button" class="big go">Ir acá</button></div>'}
+      <p class="m" style="margin:6px 0 0"><a href="https://www.openstreetmap.org/${{ n: 'node', w: 'way', r: 'relation' }[s.osm_id[0]]}/${s.osm_id.slice(1)}" target="_blank" rel="noopener">Ver en OpenStreetMap</a></p>`;
+    const pop = new maplibregl.Popup({ maxWidth: '300px' }).setLngLat([s.lon, s.lat]).setDOMContent(div).addTo(map);
+    const ir = div.querySelector('button.go');
+    if (ir) ir.addEventListener('click', () => { pop.remove(); goTo({ label: servNombre(s), lat: s.lat, lon: s.lon }); });
+  }
+  // Servicios a menos de 250 m del camino, con los metros desde el inicio de la ruta (para saber cuáles vienen adelante)
+  function servEnRuta(rt) {
+    if (!rt || !rt.coords || rt.coords.length < 2 || !servicios.length) return [];
+    if (rt._serv && rt._servN === servicios.length) return rt._serv;
+    const co = rt.coords, C = 0.005, g = new Map();
+    let s0 = Infinity, n0 = -Infinity, w0 = Infinity, e0 = -Infinity;
+    for (const [la, lo] of co) { s0 = Math.min(s0, la); n0 = Math.max(n0, la); w0 = Math.min(w0, lo); e0 = Math.max(e0, lo); }
+    for (let i = 1; i < co.length; i++) {
+      const [a, b] = [co[i - 1], co[i]];
+      for (let x = Math.floor(Math.min(a[1], b[1]) / C); x <= Math.floor(Math.max(a[1], b[1]) / C); x++)
+        for (let y = Math.floor(Math.min(a[0], b[0]) / C); y <= Math.floor(Math.max(a[0], b[0]) / C); y++) {
+          const k = x + ':' + y; (g.get(k) || g.set(k, []).get(k)).push(i);
+        }
+    }
+    const out = [];
+    for (const s of servicios) {
+      if (s.lat < s0 - 0.01 || s.lat > n0 + 0.01 || s.lon < w0 - 0.01 || s.lon > e0 + 0.01) continue;
+      const p = [s.lat, s.lon], gx = Math.floor(p[1] / C), gy = Math.floor(p[0] / C);
+      let best = null;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const i of g.get((gx + dx) + ':' + (gy + dy)) || []) {
+        const r = distToSeg(p, co[i - 1], co[i]); if (!best || r.d < best.d) best = { d: r.d, i, t: r.t };
+      }
+      if (best && best.d <= 250) out.push({ s, d: best.d, at: rt.cum[best.i - 1] + best.t * (rt.cum[best.i] - rt.cum[best.i - 1]) });
+    }
+    out.sort((a, b) => a.at - b.at);
+    rt._serv = out; rt._servN = servicios.length;
+    return out;
+  }
+  function renderServRuta(rt) {
+    const el = $('p-serv'), l = NUBE && store.get('showServ', true) ? servEnRuta(rt) : [];
+    const comb = l.filter(x => x.s.tipo === 'combustible'), par = l.filter(x => x.s.tipo !== 'combustible');
+    el.hidden = !l.length; if (!l.length) return;
+    const largo = rt.cum[rt.cum.length - 1] || 0;
+    // El tramo más largo sin estaciones (para saber dónde cargar sí o sí)
+    let hueco = 0, prev = 0;
+    for (const x of comb) { hueco = Math.max(hueco, x.at - prev); prev = x.at; }
+    hueco = Math.max(hueco, largo - prev);
+    el.textContent = [comb.length ? `⛽ ${comb.length} ${comb.length === 1 ? 'estación' : 'estaciones'} en el camino` : '⛽ Ninguna estación de servicio en el camino',
+      par.length ? `🅿️ ${par.length} ${par.length === 1 ? 'parador' : 'paradores'}` : '',
+      largo > 150000 && hueco > 120000 ? `tramo más largo sin estación: ${km(hueco)}` : ''].filter(Boolean).join(' · ');
+  }
+  let svTipo = 'combustible';
+  function renderServDlg() {
+    const box = $('sv-list'); box.textContent = '';
+    const done = mode === 'nav' && route && route.cum ? (route.cum[nav.idx] || 0) : 0;
+    const l = servEnRuta(route).filter(x => x.at > done - 100 && (svTipo === 'combustible' ? x.s.tipo === 'combustible' : x.s.tipo !== 'combustible')).slice(0, 15);
+    if (!l.length) { box.innerHTML = `<p class="tip">${svTipo === 'combustible' ? 'No hay estaciones cargadas' : 'No hay paradores cargados'} en lo que queda del camino.</p>`; return; }
+    for (const x of l) {
+      const s = x.s, b = document.createElement('button'); b.type = 'button'; b.className = 'item';
+      const ico = s.tipo === 'combustible' ? '⛽' : s.tipo === 'estacionamiento' ? '🅿️' : '☕';
+      b.innerHTML = `<span class="ico${s.camiones ? ' apta' : ''}">${ico}</span><span><span class="t">${esc(servNombre(s))}</span><br><span class="m">${esc(['a ' + km(Math.max(0, x.at - done)), ...servChips(s)].join(' · '))}</span></span><span></span>`;
+      b.addEventListener('click', () => { $('serv-dlg').close(); anim.follow = false; $('b-center').hidden = false; map.easeTo({ center: [s.lon, s.lat], zoom: 15, duration: 600 }); servicioPopup(s, true); });
+      box.appendChild(b);
+    }
+  }
+  $('b-serv').addEventListener('click', () => { renderServDlg(); $('serv-dlg').showModal(); });
+  for (const b of document.querySelectorAll('[data-sv]')) b.addEventListener('click', () => {
+    svTipo = b.dataset.sv;
+    for (const o of document.querySelectorAll('[data-sv]')) o.setAttribute('aria-pressed', String(o === b));
+    renderServDlg();
+  });
+  const fmtKm = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',')} km`;
+  // Búsqueda de servicios: "gasoil", "parador", "adblue", "ypf"… → los más cercanos
+  const PALABRAS_SERV = /\b(gasoil|gas ?oil|diesel|di[eé]sel|combustible|cargar|nafta|estaci[oó]n(es)?( de servicio)?|adblue|ad ?blue|urea|arla|parador(es)?|descanso|dormir|estacionamiento|estacionar|playa de camiones|ypf|shell|axion|puma|gulf|dapsa|refinor|voy|oil)\b/;
+  function serviciosQueCoinciden(text, c) {
+    if (!servicios.length) return [];
+    const q = norm(text);
+    if (!PALABRAS_SERV.test(q)) return [];
+    const marca = (q.match(/\b(ypf|shell|axion|puma|gulf|dapsa|refinor|voy|oil)\b/) || [])[1];
+    const quiere = /adblue|ad ?blue|urea|arla/.test(q) ? s => s.adblue
+      : /parador|descanso|dormir/.test(q) ? s => s.tipo === 'parador' || s.tipo === 'estacionamiento'
+      : /estacionamiento|estacionar|playa/.test(q) ? s => s.tipo === 'estacionamiento' || (s.tipo === 'parador' && s.camiones)
+      : s => s.tipo === 'combustible' && s.camiones !== false;
+    return servicios.filter(s => quiere(s) && (!marca || norm(`${s.marca || ''} ${s.nombre || ''}`).includes(marca)))
+      .map(s => ({ s, d: dist([c.lat, c.lng], [s.lat, s.lon]) - (s.camiones ? 3000 : 0) - (s.adblue ? 1000 : 0) }))   // las aptas para camiones primero
+      .sort((a, b) => a.d - b.d).slice(0, 8)
+      .map(({ s }) => ({ label: `${servNombre(s)}, ${[fmtKm(dist([c.lat, c.lng], [s.lat, s.lon])), ...servChips(s)].join(' · ')}`, lat: s.lat, lon: s.lon, poi: true, serv: s.tipo }));
+  }
+
   // Avisa cuando hay una fotomulta adelante (en el sentido en que va el camión): a unos 500 m, y suena si al acercarse va más rápido
   const camWarn = {};
   function checkCameras() {
@@ -1630,7 +1784,24 @@
     else if (e.id.startsWith('rp|')) map.addImage(e.id, makeRep(e.id), { pixelRatio: 2 });
     else if (e.id.startsWith('cl|')) map.addImage(e.id, makeGrupo(e.id), { pixelRatio: 2 });
     else if (e.id === 'ev|') map.addImage(e.id, makeProhibido(), { pixelRatio: 2 });
+    else if (e.id.startsWith('sv|')) map.addImage(e.id, makeServicio(e.id), { pixelRatio: 2 });
   });
+  // Servicio: cuadradito (verde si es apto para camiones) con surtidor / taza / P, y gota azul si tiene AdBlue
+  function makeServicio(id) {
+    const [, tipo, cam, ad] = id.split('|'), S = 96, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(4, 4, S - 8, S - 8, 20); g.fill();
+    g.fillStyle = cam === '1' ? '#1a7f37' : tipo === 'estacionamiento' ? '#1d3f9a' : '#5b6470'; g.beginPath(); g.roundRect(10, 10, S - 20, S - 20, 15); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (tipo === 'estacionamiento') { g.font = '800 50px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'; g.fillText('P', S / 2, S / 2 + 3); }
+    else if (tipo === 'combustible') {   // surtidor
+      g.beginPath(); g.roundRect(28, 24, 26, 50, 4); g.fill();
+      g.fillStyle = g.strokeStyle = cam === '1' ? '#1a7f37' : '#5b6470'; g.fillRect(32, 30, 18, 12);
+      g.strokeStyle = '#fff'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(54, 34); g.lineTo(64, 40); g.lineTo(64, 62); g.lineTo(70, 62); g.lineTo(70, 34); g.stroke();
+    } else { g.font = '46px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; g.fillText('☕', S / 2, S / 2 + 3); }
+    if (ad === '1') { g.fillStyle = '#fff'; g.beginPath(); g.arc(S - 18, 18, 15, 0, Math.PI * 2); g.fill(); g.fillStyle = '#0a66c2'; g.beginPath(); g.arc(S - 18, 18, 11, 0, Math.PI * 2); g.fill(); }
+    return g.getImageData(0, 0, S, S);
+  }
   // Lo que se esquivó: círculo rojo de "prohibido el paso"
   function makeProhibido() {
     const S = 96, c = document.createElement('canvas'); c.width = c.height = S;

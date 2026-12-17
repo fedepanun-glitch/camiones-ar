@@ -63,6 +63,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>
       </button>
     </form>
+    <div class="atajos" aria-label="Buscar cerca">
+      <button type="button" data-buscar="gasoil">⛽ Gasoil</button>
+      <button type="button" data-buscar="parador">🅿️ Paradores</button>
+    </div>
     <div class="favs" id="favs"></div>
     <p class="tip">Escribí la calle con altura o la esquina (por ejemplo "Gorriti y Vértiz, Boulogne"). Si te mandaron un link de Google Maps, copialo y tocá <b>📋 Pegar</b>.</p>
   </div>
@@ -86,6 +90,7 @@
       <button type="button" class="porque" id="b-porque">Por qué esta ruta</button>
     </div>
     <div class="list" id="ev-list" hidden></div>
+    <p class="tip serv-ruta" id="p-serv" hidden></p>
     <button type="button" class="checks" id="b-checks" hidden></button>
     <div class="list" id="checks" hidden></div>
     <button type="button" class="big go full" id="b-go"><span class="go-truck" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M2 7h11v8H2zM13 10h4l3 3v2h-7zM4 17.5a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0M14 17.5a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0"/></svg></span>IR</button>
@@ -136,6 +141,7 @@
     <section class="dlg-sec">
       <h3>Mapa</h3>
       <label class="check"><input id="s-restr" type="checkbox"> Mostrar todas las restricciones que afectan al camión</label>
+      <label class="check"><input id="s-serv" type="checkbox"> Mostrar estaciones de servicio, paradores y estacionamientos de camiones</label>
       <p class="tip" id="cam-count"></p>
     </section>
 
@@ -157,6 +163,20 @@
   <form method="dialog" class="dlg">
     <header class="dlg-head"><h2 id="pt-title">¿Qué camión manejás?</h2><button class="round" value="close" aria-label="Cerrar">✕</button></header>
     <div id="pt-list" class="list"></div>
+  </form>
+</dialog>
+
+<!-- Estaciones de servicio y paradores que vienen sobre la ruta (durante el viaje) -->
+<button type="button" class="serv-btn" id="b-serv" aria-label="Estaciones y paradores en el camino" hidden>⛽</button>
+<dialog id="serv-dlg" aria-labelledby="sv-title">
+  <form method="dialog" class="dlg">
+    <header class="dlg-head"><h2 id="sv-title">Sobre tu ruta</h2><button class="round" value="close" aria-label="Cerrar">✕</button></header>
+    <div class="seg" role="group" aria-label="Qué mostrar">
+      <button type="button" data-sv="combustible" aria-pressed="true">⛽ Gasoil</button>
+      <button type="button" data-sv="parador" aria-pressed="false">🅿️ Paradores</button>
+    </div>
+    <div id="sv-list" class="list"></div>
+    <p class="tip">Las que están a menos de 250 m del camino, adelante tuyo. En verde: aptas para camiones según OpenStreetMap. Las demás, mirá el acceso antes de entrar.</p>
   </form>
 </dialog>
 

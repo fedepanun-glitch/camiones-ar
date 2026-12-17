@@ -78,6 +78,9 @@ body[data-mode="nav"] .sheet { display: none; }
 .loading { margin: 8px 0; font: 700 1.3rem var(--font-body); text-align: center; }
 
 .favs, .list { display: flex; flex-direction: column; gap: 8px; }
+.atajos { display: flex; gap: 8px; margin: 0 0 10px; overflow-x: auto; scrollbar-width: none; }
+.atajos button { flex: 1 0 auto; min-height: 46px; padding: 8px 14px; border: 2px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: 700 1rem/1 var(--font-body); white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
 .item { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; border: 2px solid var(--line);
   border-radius: 14px; background: var(--card); padding: 10px 12px; min-height: 64px; width: 100%; }
 .item .ico { width: 44px; height: 44px; border-radius: 50%; background: var(--bg); display: grid; place-items: center; font-size: 1.3rem; }
@@ -144,6 +147,8 @@ body[data-mode="nav"] .sheet { display: none; }
 .pop p { margin: 2px 0; }
 .pop .m { color: var(--muted); font-weight: 500; font-size: .85rem; }
 .pop a { color: var(--route); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+.chips span { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--go) 16%, var(--card)); font-size: .85rem; font-weight: 700; }
 .pop-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .pop-actions .big { min-height: 48px; padding: 10px 12px; font-size: 1.05rem; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
@@ -217,3 +222,16 @@ body:not([data-mode="nav"]) .center-btn { display: none; }
   border: 3px solid #fff; background: #c81e1e; color: #fff; font-weight: 800; font-size: 1.05rem; letter-spacing: .5px; box-shadow: 0 4px 14px rgb(0 0 0 / .35); }
 #sos-dlg a.big { display: flex; text-align: center; text-decoration: none; margin-top: 10px; font-size: 1.3rem; }
 .alert-banner.red { background: #c81e1e; color: #fff; }
+
+/* Estaciones y paradores sobre la ruta */
+.serv-btn { position: fixed; z-index: 6; left: max(12px, env(safe-area-inset-left)); bottom: calc(262px + env(safe-area-inset-bottom)); width: 60px; height: 60px; border-radius: 50%; border: 0;
+  background: #1a7f37; color: #fff; font-size: 1.7rem; box-shadow: 0 4px 14px rgb(0 0 0 / .3); }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+.seg button { min-height: 46px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font: 700 1rem var(--font-body); }
+.seg button[aria-pressed="true"] { border-color: var(--go); background: color-mix(in srgb, var(--go) 16%, var(--card)); }
+.serv-ruta { margin: 6px 0 0; }
+.item .ico.apta { color: #1a7f37; }
+@media (max-width: 819px) {
+  /* Fuera del viaje el SOS va justo arriba de la hoja de abajo (para no tapar el buscador) */
+  body:not([data-mode="nav"]) .sos-btn { bottom: max(calc(190px + env(safe-area-inset-bottom)), min(calc(var(--hoja, 0px) + 12px), calc(100vh - 170px))); }
+}
