@@ -161,8 +161,30 @@
 <!-- Elegir camión -->
 <dialog id="pick-truck" aria-labelledby="pt-title">
   <form method="dialog" class="dlg">
-    <header class="dlg-head"><h2 id="pt-title">¿Qué camión manejás?</h2><button class="round" value="close" aria-label="Cerrar">✕</button></header>
+    <header class="dlg-head"><h2 id="pt-title">Tu camión hoy</h2><button class="round" value="close" aria-label="Cerrar">✕</button></header>
     <div id="pt-list" class="list"></div>
+    <section class="dlg-sec">
+      <h3 id="pt-nombre"></h3>
+      <div class="medidas" id="pt-medidas"></div>
+      <p class="tip" id="pt-panel">Las medidas las carga el dueño en el panel. Con estas medidas se arma cada ruta.</p>
+    </section>
+    <section class="dlg-sec">
+      <h3>Hoy voy</h3>
+      <div class="seg" role="group" aria-label="Carga">
+        <button type="button" data-carga="cargado" aria-pressed="true">📦 Cargado</button>
+        <button type="button" data-carga="vacio" aria-pressed="false">Vacío</button>
+      </div>
+      <p class="tip" id="pt-vacio-nota"></p>
+      <label class="check"><input id="pt-hz" type="checkbox"> ⚠️ Llevo carga peligrosa</label>
+      <p class="tip" id="pt-hz-nota"></p>
+    </section>
+    <section class="dlg-sec">
+      <h3>La ruta</h3>
+      <label class="check"><input id="pt-peajes" type="checkbox"> Evitar peajes</label>
+      <label class="check"><input id="pt-balsas" type="checkbox"> Evitar balsas</label>
+      <p class="tip">Evitar peajes puede hacer el viaje bastante más largo.</p>
+    </section>
+    <button class="big go full" value="ok">Listo</button>
   </form>
 </dialog>
 

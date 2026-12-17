@@ -34,7 +34,26 @@
   ];
   let trucks = store.get('trucks', CFG.trucks || EXAMPLE_TRUCKS);
   let truckId = store.get('truckId', trucks[0] && trucks[0].id);
-  const truck = () => trucks.find(t => t.id === truckId) || trucks[0];
+  const truckBase = () => trucks.find(t => t.id === truckId) || trucks[0];
+  // "Tu camión hoy": vacío o cargado, carga peligrosa y preferencias de ruta (solo en este celular).
+  // Vacío y la carga peligrosa apagada vuelven solos a lo normal a las 12 horas, para no salir cargado con la ruta de vacío.
+  const HOY_VENCE = 12 * 3600e3;
+  let hoy = store.get('hoy', {});
+  function hoyVigente() {
+    const ahora = Date.now();
+    if (hoy.vacio && !(ahora - (hoy.vacioAt || 0) < HOY_VENCE)) hoy.vacio = false;
+    if (hoy.hz != null && !(ahora - (hoy.hzAt || 0) < HOY_VENCE)) hoy.hz = null;
+    return hoy;
+  }
+  // Peso vacío: el que cargó el dueño, o aproximado (unas 2 t por eje; 40% del total si no se saben los ejes)
+  const taraDe = T => T.ta ? { t: T.ta, aprox: false } : { t: +(T.ej ? Math.min(T.w * 0.6, T.ej * 2) : T.w * 0.4).toFixed(1), aprox: true };
+  const truck = () => {
+    const T = truckBase(); if (!T) return T;
+    const h = hoyVigente(), o = { ...T };
+    if (h.vacio) { const ta = taraDe(T).t; o.e = Math.max(1, +(T.e * ta / T.w).toFixed(1)); o.w = ta; o.vacio = true; }
+    if (h.hz != null) o.hz = h.hz;
+    return o;
+  };
   let avoids = store.get('avoids', []);   // [{lat, lon, label, at}]
   let favs = store.get('favs', []);       // [{label, lat, lon}]
   let lugares = NUBE ? store.get('lugares', []) : [];   // lugares de la empresa
@@ -229,18 +248,45 @@
   // ---------- Camión elegido ----------
   function renderTruckChip() {
     const T = truck();
-    $('truck-name').textContent = T ? `${T.name} · ${fmt(T.h)} m` : 'Elegí un camión';
+    $('truck-name').textContent = T ? `${T.name} · ${fmt(T.h)} m${T.vacio ? ' · vacío' : ''}${T.hz && !(truckBase() || {}).hz ? ' · peligrosa' : ''}` : 'Elegí un camión';
+    $('b-truck').classList.toggle('distinto', !!(T && (T.vacio || T.hz !== (truckBase() || {}).hz || hoy.peajes)));
   }
-  $('b-truck').addEventListener('click', () => {
+  // ---------- Tu camión hoy ----------
+  let ptAntes = '';
+  const ptClave = () => JSON.stringify([truckId, truck(), hoyVigente().peajes, hoy.balsas]);
+  function renderPickTruck() {
     const box = $('pt-list'); box.textContent = '';
+    box.hidden = trucks.length < 2;
     for (const T of trucks) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'item';
-      b.innerHTML = `<span class="ico">${T.id === truckId ? '✔' : ''}</span><span><span class="t">${esc(T.name)}</span><br><span class="m">${fmt(T.h)} m alto · ${fmt(T.w)} t · ${fmt(T.l)} m largo${T.hz ? ' · carga peligrosa' : ''}</span></span><span></span>`;
-      b.addEventListener('click', () => { truckId = T.id; store.set('truckId', truckId); renderTruckChip(); refreshRestr(); $('pick-truck').close(); if (route && mode === 'preview') makeRoute(route.from, route.to); });
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'item' + (T.id === truckId ? ' elegido' : '');
+      b.innerHTML = `<span class="ico">${T.id === truckId ? '✔' : '🚚'}</span><span><span class="t">${esc(T.name)}</span><br><span class="m">${fmt(T.h)} m alto · ${fmt(T.w)} t · ${fmt(T.l)} m largo${T.hz ? ' · carga peligrosa' : ''}</span></span><span></span>`;
+      b.addEventListener('click', () => { truckId = T.id; store.set('truckId', truckId); hoy.hz = null; store.set('hoy', hoy); renderPickTruck(); renderTruckChip(); refreshRestr(); });
       box.appendChild(b);
     }
-    $('pick-truck').showModal();
-  });
+    const B = truckBase(), T = truck(); if (!B) return;
+    $('pt-nombre').textContent = B.name;
+    const tile = (v, u, l, cambia) => `<div class="${cambia ? 'cambia' : ''}"><b>${v}<small> ${u}</small></b><span>${l}</span></div>`;
+    $('pt-medidas').innerHTML = tile(fmt(B.h), 'm', 'alto') + tile(fmt(B.wd), 'm', 'ancho') + tile(fmt(B.l), 'm', 'largo')
+      + tile(fmt(T.w), 't', T.vacio ? 'peso vacío' : 'peso total', T.vacio) + tile(fmt(T.e), 't', 'por eje', T.vacio) + tile(B.ej ? String(B.ej) : '—', '', 'ejes');
+    $('pt-panel').hidden = !NUBE;
+    for (const o of document.querySelectorAll('[data-carga]')) o.setAttribute('aria-pressed', String((o.dataset.carga === 'vacio') === !!T.vacio));
+    const ta = taraDe(B);
+    $('pt-vacio-nota').textContent = T.vacio
+      ? `La ruta se arma con ${fmt(ta.t)} t${ta.aprox ? ' (aproximado: el dueño puede cargar el peso vacío en el panel)' : ''}. Puede cruzar puentes que cargado no. Vuelve solo a "Cargado" en 12 horas.`
+      : `La ruta se arma con ${fmt(B.w)} t: no pasa por puentes ni calles con límite menor.`;
+    $('pt-hz').checked = !!T.hz;
+    $('pt-hz-nota').textContent = T.hz ? 'Esquiva túneles y calles prohibidas para carga peligrosa.' : B.hz ? 'Este camión suele llevar carga peligrosa. Apagado vuelve solo en 12 horas.' : '';
+    $('pt-peajes').checked = !!hoy.peajes;
+    $('pt-balsas').checked = hoy.balsas !== false;
+  }
+  function guardarHoy() { store.set('hoy', hoy); renderPickTruck(); renderTruckChip(); refreshRestr(); }
+  for (const o of document.querySelectorAll('[data-carga]')) o.addEventListener('click', () => { hoy.vacio = o.dataset.carga === 'vacio'; hoy.vacioAt = Date.now(); guardarHoy(); });
+  $('pt-hz').addEventListener('change', () => { const B = truckBase(); hoy.hz = $('pt-hz').checked === !!(B && B.hz) ? null : $('pt-hz').checked; hoy.hzAt = Date.now(); guardarHoy(); });
+  $('pt-peajes').addEventListener('change', () => { hoy.peajes = $('pt-peajes').checked; guardarHoy(); });
+  $('pt-balsas').addEventListener('change', () => { hoy.balsas = $('pt-balsas').checked; guardarHoy(); });
+  $('b-truck').addEventListener('click', () => { ptAntes = ptClave(); renderPickTruck(); $('pick-truck').showModal(); });
+  // Al cerrar, si cambió algo y hay una ruta en pantalla, se vuelve a armar
+  $('pick-truck').addEventListener('close', () => { if (ptClave() !== ptAntes && route && mode === 'preview') makeRoute(route.from, route.to).catch(err => showErr(err.message)); });
 
   // ---------- GPS ----------
   let me = null, meMarker = null, watchId = null, lastFix = null;
@@ -526,6 +572,8 @@
       coordinates: [[from.lon, from.lat], [to.lon, to.lat]], language: 'es', instructions: true, units: 'm', radiuses: [2000, 2000],
       options: { vehicle_type: 'hgv', profile_params: { restrictions: { height: T.h, weight: T.w, length: T.l, width: T.wd, axleload: T.e, hazmat: !!T.hz } } },
     };
+    const h = hoyVigente(), evitar = [...(h.peajes ? ['tollways'] : []), ...(h.balsas !== false ? ['ferries'] : [])];
+    if (evitar.length) body.options.avoid_features = evitar;
     const av = polygonsFor(pts || []); if (av) body.options.avoid_polygons = av;
     const res = await ors('directions', { body, elegir: true, camion: { largo: T.l, peso: T.w } });
     const d = res.data || {};
