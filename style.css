@@ -235,3 +235,14 @@ body:not([data-mode="nav"]) .center-btn { display: none; }
   /* Fuera del viaje el SOS va justo arriba de la hoja de abajo (para no tapar el buscador) */
   body:not([data-mode="nav"]) .sos-btn { bottom: max(calc(190px + env(safe-area-inset-bottom)), min(calc(var(--hoja, 0px) + 12px), calc(100vh - 170px))); }
 }
+
+/* Tu camión hoy */
+.medidas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.medidas div { background: var(--soft, color-mix(in srgb, var(--ink) 6%, var(--card))); border-radius: 12px; padding: 8px 10px; }
+.medidas b { display: block; font: 700 1.5rem/1.1 var(--font-display); }
+.medidas b small { font: 600 .85rem var(--font-body); }
+.medidas span { font-size: .85rem; color: var(--muted, #5b6470); }
+.medidas .cambia { background: color-mix(in srgb, var(--go) 18%, var(--card)); }
+#pick-truck .item.elegido { border-color: var(--go); }
+#pick-truck .seg { margin-bottom: 6px; }
+.truck-chip.distinto { box-shadow: 0 0 0 3px var(--go), 0 4px 14px rgb(0 0 0 / .18); }

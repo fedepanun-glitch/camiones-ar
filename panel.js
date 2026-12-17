@@ -530,17 +530,17 @@
   });
 
   // ---------- Camiones ----------
-  const F = [['nombre', 'Nombre', 'text'], ['patente', 'Patente (como en Sitrack)', 'opt'], ['alto', 'Alto (m)', 0.05], ['peso', 'Peso total (t)', 0.5], ['largo', 'Largo (m)', 0.5], ['ancho', 'Ancho (m)', 0.05], ['eje', 'Peso por eje (t)', 0.5], ['ejes', 'Ejes en total (para peajes)', 1]];
+  const F = [['nombre', 'Nombre', 'text'], ['patente', 'Patente (como en Sitrack)', 'opt'], ['alto', 'Alto (m)', 0.05], ['peso', 'Peso total (t)', 0.5], ['largo', 'Largo (m)', 0.5], ['ancho', 'Ancho (m)', 0.05], ['eje', 'Peso por eje (t)', 0.5], ['ejes', 'Ejes en total (para peajes)', 1], ['tara', 'Peso vacío (t, opcional)', 'optnum']];
   function renderCamiones() {
     const box = $('camiones');
     const list = D.camiones.filter(c => c.activo);
     if (!list.length) { box.innerHTML = '<p class="empty">Todavía no hay camiones.</p>'; return; }
     box.innerHTML = list.map(c => `<form class="tcard" data-camion="${c.id}">
-      ${F.map(([k, l, st]) => st === 'text' ? `<label>${l}<input name="${k}" type="text" required maxlength="60" value="${esc(c[k])}"></label>` : st === 'opt' ? `<label>${l}<input name="${k}" type="text" maxlength="20" autocapitalize="characters" placeholder="AB123CD" value="${esc(c[k] || '')}"></label>` : `<label>${l}<input name="${k}" type="number" inputmode="decimal" step="${st}" required value="${esc(c[k])}"></label>`).join('')}
+      ${F.map(([k, l, st]) => st === 'text' ? `<label>${l}<input name="${k}" type="text" required maxlength="60" value="${esc(c[k])}"></label>` : st === 'optnum' ? `<label>${l}<input name="${k}" type="number" inputmode="decimal" step="0.5" min="1" placeholder="se estima por los ejes" value="${esc(c[k] ?? '')}"></label>` : st === 'opt' ? `<label>${l}<input name="${k}" type="text" maxlength="20" autocapitalize="characters" placeholder="AB123CD" value="${esc(c[k] || '')}"></label>` : `<label>${l}<input name="${k}" type="number" inputmode="decimal" step="${st}" required value="${esc(c[k])}"></label>`).join('')}
       <label class="check wide"><input name="peligrosa" type="checkbox" ${c.peligrosa ? 'checked' : ''}> Lleva carga peligrosa</label>
       <span class="inline wide"><button type="submit" class="btn go sm">Guardar</button><button type="button" class="btn danger sm" data-delcam>Borrar</button></span></form>`).join('');
   }
-  const camionDe = f => ({ nombre: f.nombre.value.trim(), patente: f.patente.value.trim().toUpperCase() || null, ...Object.fromEntries(F.slice(2).map(([k]) => [k, parseFloat(String(f[k].value).replace(',', '.'))])), peligrosa: f.peligrosa.checked });
+  const camionDe = f => ({ nombre: f.nombre.value.trim(), patente: f.patente.value.trim().toUpperCase() || null, ...Object.fromEntries(F.slice(2).map(([k]) => { const n = parseFloat(String(f[k].value).replace(',', '.')); return [k, Number.isFinite(n) ? n : null]; })), peligrosa: f.peligrosa.checked });
   $('camiones').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
     const row = await q(sb.from('camiones').update(camionDe(f)).eq('id', f.dataset.camion).select().single(), 'No se pudo guardar (revisá las medidas)');
