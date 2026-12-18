@@ -246,3 +246,8 @@ body:not([data-mode="nav"]) .center-btn { display: none; }
 #pick-truck .item.elegido { border-color: var(--go); }
 #pick-truck .seg { margin-bottom: 6px; }
 .truck-chip.distinto { box-shadow: 0 0 0 3px var(--go), 0 4px 14px rgb(0 0 0 / .18); }
+
+/* Mapas sin señal */
+.off-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; }
+.off-add .field-row select { flex: 1; min-width: 0; min-height: 48px; border: 2px solid var(--line); border-radius: 12px; padding: 0 10px; background: var(--card); color: var(--ink); font: 600 1rem var(--font-body); }
+.off-add .field-row .big { flex: none; }

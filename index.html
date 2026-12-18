@@ -145,6 +145,18 @@
       <p class="tip" id="cam-count"></p>
     </section>
 
+    <section class="dlg-sec" id="sec-offline">
+      <h3>Mapas sin señal</h3>
+      <p class="tip">El mapa de cada viaje se guarda solo al tocar IR. Acá podés bajar más, con wifi, para ver el mapa aunque te desvíes y no haya señal. Sin señal no se pueden armar rutas nuevas.</p>
+      <div class="list" id="off-list"></div>
+      <div class="off-add">
+        <button type="button" class="big gray full" id="b-off-lugares" hidden>📍 Calles alrededor de los lugares de la empresa</button>
+        <div class="field-row"><select id="off-prov" aria-label="Provincia"><option value="">Elegí una provincia…</option></select><button type="button" class="big gray" id="b-off-prov">Bajar</button></div>
+        <p class="tip" id="off-est"></p>
+      </div>
+      <p class="tip" id="off-uso"></p>
+    </section>
+
     <section class="dlg-sec" id="sec-key">
       <h3>Clave de rutas</h3>
       <input id="s-key" type="password" autocomplete="off" placeholder="Clave de OpenRouteService">
