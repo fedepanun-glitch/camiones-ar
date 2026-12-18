@@ -575,7 +575,10 @@
     const h = hoyVigente(), evitar = [...(h.peajes ? ['tollways'] : []), ...(h.balsas !== false ? ['ferries'] : [])];
     if (evitar.length) body.options.avoid_features = evitar;
     const av = polygonsFor(pts || []); if (av) body.options.avoid_polygons = av;
-    const res = await ors('directions', { body, elegir: true, camion: { largo: T.l, peso: T.w } });
+    // Al recalcular en marcha: salir para el lado que va el camión (sin pedirle una vuelta en U)
+    if (Number.isFinite(from.heading)) body.bearings = [[Math.round(from.heading) % 360, 60], []];
+    let res = await ors('directions', { body, elegir: true, camion: { largo: T.l, peso: T.w } });
+    if (!res.ok && body.bearings) { delete body.bearings; res = await ors('directions', { body, elegir: true, camion: { largo: T.l, peso: T.w } }); }
     const d = res.data || {};
     if (!res.ok) {
       const code = d.error && d.error.code;
@@ -912,7 +915,7 @@
     if (!route) return;
     try { await getMe(); } catch (e) { showErr(e.message); return; }
     try { nav.audio = nav.audio || new (window.AudioContext || window.webkitAudioContext)(); nav.audio.resume(); } catch (e) { /* nada */ }
-    Object.assign(nav, { idx: 0, spoken: {}, off: 0, overSince: 0, joined: false });
+    Object.assign(nav, { idx: 0, spoken: {}, off: 0, overSince: 0, joined: false, joinMin: null, joinPos: null });
     anim.follow = true; $('b-center').hidden = true;
     setMode('nav'); requestWake(); startWatch();
     map.setPadding({ top: Math.round(innerHeight * 0.42), bottom: 100, left: 0, right: 0 });
@@ -962,17 +965,20 @@
   });
 
   async function reroute(force) {
-    if (!force && Date.now() - nav.lastReroute < 30000) return;
+    if (!force && Date.now() - nav.lastReroute < 15000) return;
+    if (nav.recalculando) return;
+    nav.recalculando = true;
     nav.lastReroute = Date.now();
     try {
-      const rt = await requestRoute({ lat: me.lat, lon: me.lon }, route.to);
+      const enMarcha = (me.speed || 0) > 8 && Number.isFinite(me.heading);
+      const rt = await requestRoute({ lat: me.lat, lon: me.lon, ...(enMarcha ? { heading: me.heading } : {}) }, route.to);
       route = rt; drawRoute(rt);
-      Object.assign(nav, { idx: 0, spoken: {}, off: 0, joined: false });
+      Object.assign(nav, { idx: 0, spoken: {}, off: 0, joined: false, joinMin: null, joinPos: null });
       hideAlert(); navTick(); saveTrip(); downloadCorridor(rt); shareRoute(rt);
     } catch (e) {
-      if (!navigator.onLine || /fetch|network/i.test(e.message)) { nav.lastReroute = Date.now() - 20000; showAlert('Sin señal: volvé a la línea azul. Recalculo cuando vuelva la señal.', 'orange'); }
+      if (!navigator.onLine || /fetch|network/i.test(e.message)) { nav.lastReroute = Date.now() - 5000; showAlert('Sin señal: volvé a la línea azul. Recalculo cuando vuelva la señal.', 'orange'); }
       else showAlert(e.message, 'orange');
-    }
+    } finally { nav.recalculando = false; }
   }
 
   let alertTimer;
@@ -1016,6 +1022,17 @@
     // Saliendo de un barrio privado o de un predio: línea punteada hasta la ruta, sin recalcular
     if (!nav.joined && best < 40) { nav.joined = true; setConnector(null); }
     if (!nav.joined) {
+      // Si en vez de acercarse a la línea azul se aleja, o anda un buen rato por otra calle, se recalcula desde donde está
+      if (nav.joinMin == null || best < nav.joinMin) nav.joinMin = best;
+      if (!nav.joinPos) { nav.joinPos = p; nav.joinIni = best; }
+      const anduvo = dist(nav.joinPos, p);
+      const seAleja = best > nav.joinMin + 60;                    // se va para otro lado
+      const noSeAcerca = anduvo > 300 && best > nav.joinIni - 50;  // va por una calle paralela
+      if ((me.speed || 0) > 5 && (best > 400 || seAleja || noSeAcerca || anduvo > 800) && Date.now() - nav.lastReroute > 15000) {
+        showAlert('Recalculando…', 'orange');
+        if (Date.now() - (nav.dijoRecalc || 0) > 60000) { nav.dijoRecalc = Date.now(); speak('Recalculando.'); }
+        reroute(true); return;
+      }
       setConnector([[me.lon, me.lat], [onRoad[1], onRoad[0]]]);
       $('turn-arrow').innerHTML = arrowSVG(6);
       $('turn-dist').textContent = km(best);
@@ -1023,7 +1040,6 @@
       $('eta-left').textContent = km(left + best);
       $('eta-time').textContent = `Llegás ${clock(route.time * left / route.total)}`;
       if (!nav.spoken.join) { nav.spoken.join = 1; speak('Salí hasta la línea azul y ahí arranca la ruta.'); }
-      if (best > 3000 && Date.now() - nav.lastReroute > 60000) reroute(false);
       return;
     }
 
